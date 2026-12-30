@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import random
 import re
@@ -32,6 +33,7 @@ from playwright.async_api import async_playwright
 
 HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "state.json"
+LINKS_FILE = HERE / "links.json"
 SNAPSHOT_FILE = HERE / "stock_snapshot.txt"
 ALERTS_CFG_FILE = HERE / "alerts_config.json"
 DUMP_DIR = HERE / "dumps"
@@ -40,16 +42,20 @@ BLINKIT = "https://blinkit.com"
 log = logging.getLogger("hotwheels")
 
 
+def _atomic_write_json(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 # --------------------------------------------------------------------------
 # Config / state
 # --------------------------------------------------------------------------
 
 def _save_blinkit_links(prods) -> None:
     """Save {product_name: blinkit_url} from prods dict into links.json."""
-    import json
-    links_path = Path("links.json")
     try:
-        existing = json.loads(links_path.read_text()) if links_path.exists() else {}
+        existing = json.loads(LINKS_FILE.read_text(encoding="utf-8")) if LINKS_FILE.exists() else {}
     except Exception:
         existing = {}
 
@@ -68,7 +74,7 @@ def _save_blinkit_links(prods) -> None:
             changed = True
 
     if changed:
-        links_path.write_text(json.dumps(existing, indent=2))
+        _atomic_write_json(LINKS_FILE, existing)
 
 
 def _clean_price(price):
@@ -162,7 +168,7 @@ def alerts_allowed(cfg_path=None, now=None):
     return not (cur >= sleep_from or cur < sleep_to)
 
 
-def load_config():
+def load_config(require_addresses=True):
     env_yaml = os.environ.get("CONFIG_YAML")
     if env_yaml:
         cfg = yaml.safe_load(env_yaml) or {}
@@ -173,7 +179,7 @@ def load_config():
         cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     problems = []
     addrs = cfg.get("addresses") or []
-    if not addrs:
+    if require_addresses and not addrs:
         problems.append("add at least one address under 'addresses:'")
     for a in addrs:
         try:
@@ -205,7 +211,7 @@ def load_state():
 
 
 def save_state(state):
-    STATE_FILE.write_text(json.dumps(state, indent=2))
+    _atomic_write_json(STATE_FILE, state)
 
 
 # --------------------------------------------------------------------------
@@ -291,8 +297,16 @@ def extract_products(obj, terms, out):
                             break
             prev = out.get(pid)
             # keep the most informative record for each product
+            url = f"https://blinkit.com/prn/x/prid/{pid}" if str(pid).isdigit() else ""
+            raw_img = obj.get("image_url") or obj.get("image") or ""
+            image = raw_img if isinstance(raw_img, str) and raw_img.startswith("http") else ""
             if prev is None or (prev["in_stock"] is None and stock is not None):
-                out[pid] = {"id": pid, "name": name.strip(), "in_stock": stock, "price": _price(obj)}
+                out[pid] = {"id": pid, "name": name.strip(), "in_stock": stock, "price": _price(obj), "url": url, "image": image}
+            else:
+                if not prev.get("url") and url:
+                    prev["url"] = url
+                if not prev.get("image") and image:
+                    prev["image"] = image
         for v in obj.values():
             extract_products(v, terms, out)
     elif isinstance(obj, list):
@@ -328,7 +342,12 @@ DOM_SCRAPE_JS = r"""
     const oos = /out of stock|notify me|sold out|coming soon/i.test(ct);
     const add = /\bADD\b/.test(ct);
     const price = (ct.match(/₹\s?\d[\d,]*/) || [''])[0];
-    res.push({ name: nameLine, in_stock: oos ? false : (add ? true : null), price });
+    const linkEl = (n.closest && n.closest('a[href*="/prn/"]')) || card.querySelector('a[href*="/prn/"]') || (n.closest && n.closest('a[href]'));
+    const rawHref = linkEl ? (linkEl.getAttribute('href') || '') : '';
+    const url = rawHref ? (rawHref.startsWith('http') ? rawHref : `https://blinkit.com${rawHref.startsWith('/') ? '' : '/'}${rawHref}`) : '';
+    const imgEl = card.querySelector('img[src^="http"]');
+    const image = imgEl ? (imgEl.getAttribute('src') || '') : '';
+    res.push({ name: nameLine, in_stock: oos ? false : (add ? true : null), price, url, image });
   }
   return res;
 }
@@ -451,8 +470,13 @@ class Checker:
                     products[key] = {"id": key, **item}
                 else:
                     for p in products.values():
-                        if p["name"].lower() == item["name"].lower() and p["in_stock"] is None:
-                            p["in_stock"] = item["in_stock"]
+                        if p["name"].lower() == item["name"].lower():
+                            if p["in_stock"] is None:
+                                p["in_stock"] = item["in_stock"]
+                            if not p.get("url") and item.get("url"):
+                                p["url"] = item["url"]
+                            if not p.get("image") and item.get("image"):
+                                p["image"] = item["image"]
             # Specific products you care about: open each product page directly
             for url in self.cfg.get("watch_urls") or []:
                 await page.goto(url, wait_until="domcontentloaded", timeout=45000)
@@ -498,7 +522,7 @@ class Checker:
 # --------------------------------------------------------------------------
 # Alerts
 # --------------------------------------------------------------------------
-def send_alerts(cfg, title, lines, call=True, respect_schedule=True):
+def send_alerts(cfg, title, lines, call=True, respect_schedule=True, photo_url=None):
     if respect_schedule and not alerts_allowed():
         log.info("Alert suppressed by alerts_config.json: %s", title)
         return False
@@ -508,22 +532,37 @@ def send_alerts(cfg, title, lines, call=True, respect_schedule=True):
 
     tg = a.get("telegram", {})
     if tg.get("enabled"):
-        url = f"https://api.telegram.org/bot{tg['bot_token']}/sendMessage"
-        data = {"chat_id": tg["chat_id"], "text": body, "disable_web_page_preview": "true"}
-        for attempt in (1, 2, 3):
+        token = tg["bot_token"]
+        chat_id = tg["chat_id"]
+        sent_photo = False
+        if photo_url:
+            photo_api = f"https://api.telegram.org/bot{token}/sendPhoto"
+            photo_data = {"chat_id": chat_id, "photo": photo_url, "caption": body[:1024]}
             try:
-                r = requests.post(url, data=data, timeout=(10, 60))
+                r = requests.post(photo_api, data=photo_data, timeout=(10, 60))
                 r.raise_for_status()
                 ok_any = True
-                log.info("Telegram alert sent")
-                break
-            except requests.exceptions.ReadTimeout:
-                ok_any = True
-                log.warning("Telegram was slow to reply; message most likely delivered")
-                break
+                sent_photo = True
+                log.info("Telegram photo alert sent")
             except Exception as e:
-                log.error("Telegram failed (try %d/3): %s", attempt, e)
-                time.sleep(5)
+                log.warning("Telegram sendPhoto failed (%s), falling back to text", e)
+        if not sent_photo:
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            data = {"chat_id": chat_id, "text": body, "disable_web_page_preview": "true"}
+            for attempt in (1, 2, 3):
+                try:
+                    r = requests.post(url, data=data, timeout=(10, 60))
+                    r.raise_for_status()
+                    ok_any = True
+                    log.info("Telegram alert sent")
+                    break
+                except requests.exceptions.ReadTimeout:
+                    ok_any = True
+                    log.warning("Telegram was slow to reply; message most likely delivered")
+                    break
+                except Exception as e:
+                    log.error("Telegram failed (try %d/3): %s", attempt, e)
+                    time.sleep(5)
 
     tw = a.get("twilio", {})
     if tw.get("enabled"):
@@ -691,6 +730,27 @@ def decide_alerts(cfg, state, name, prods, in_stock_now, now):
     return out
 
 
+def _record_scan(cfg, state, name, prods, in_stock_now, send=True):
+    """Persist snapshot/links/state and dispatch alerts for new or restocked cars."""
+    if not prods:
+        log.warning("[%s] got 0 results, ignoring this check", name)
+        return []
+    save_snapshot(name, prods)
+    _save_blinkit_links(prods)
+    push_snapshot(name, prods)
+    new = decide_alerts(cfg, state, name, prods, in_stock_now, time.time())
+    if new and send:
+        lines = [f"- {p['name']} {p.get('price', '')} ({why})"
+                 + (f"\n  {p['url']}" if p.get("url") else "")
+                 for p, why in new][:15]
+        title = f"Hot Wheels in stock on Blinkit at {name}! {len(new)} new"
+        photo_url = next((p.get("image") for p, _ in new if p.get("image")), None)
+        log.info("ALERT: %s\n%s", title, "\n".join(lines))
+        send_alerts(cfg, title, lines + [BLINKIT + "/s/?q=hot%20wheels"], photo_url=photo_url)
+    save_state(state)
+    return new
+
+
 async def watch_address(cfg, checker, state, addr, once, interval, jitter, start_delay):
     """Check one address forever (or once). Each address runs in parallel with the others."""
     name = addr["name"]
@@ -721,24 +781,30 @@ async def watch_address(cfg, checker, state, addr, once, interval, jitter, start
             print("\n".join([f"== {name} =="] + [f"   {fmt(p)}" for p in
                              sorted(prods.values(), key=lambda x: x["name"])]))
 
-        if not prods:
-            log.warning("[%s] got 0 results, ignoring this check", name)
-        else:
-            save_snapshot(name, prods)
-            _save_blinkit_links(prods)
-            push_snapshot(name, prods)
-            new = decide_alerts(cfg, state, name, prods, in_stock_now, time.time())
-            if new and not once:
-                lines = [f"- {p['name']} {p.get('price', '')} ({why})"
-                         + (f"\n  {p['url']}" if p.get("url") else "")
-                         for p, why in new][:15]
-                title = f"Hot Wheels in stock on Blinkit at {name}! {len(new)} new"
-                log.info("ALERT: %s\n%s", title, "\n".join(lines))
-                send_alerts(cfg, title, lines + [BLINKIT + "/s/?q=hot%20wheels"])
-            save_state(state)
+        _record_scan(cfg, state, name, prods, in_stock_now, send=not once)
         if once:
             return
         await asyncio.sleep(max(0, interval - (time.time() - t0)) + random.uniform(0, jitter))
+
+
+async def scan_address_once(cfg, addr, headless=True, dump=False):
+    """Run one Blinkit scan for a single address and return normalized products."""
+    checker = Checker(cfg, headless=headless, dump=dump)
+    await checker.start()
+    state = load_state()
+    name = addr["name"]
+    t0 = time.time()
+    try:
+        prods = clean_products(cfg, await checker.check_address(addr))
+    finally:
+        await checker.stop()
+
+    in_stock_now = {k: p for k, p in prods.items()
+                    if p["in_stock"] is True or (p["in_stock"] is None and not p.get("watched"))}
+    log.info("[%s] %d Hot Wheels listed, %d in stock (%.1fs)",
+             name, len(prods), len(in_stock_now), time.time() - t0)
+    _record_scan(cfg, state, name, prods, in_stock_now, send=True)
+    return prods
 
 
 async def run(cfg, once=False, headless=True, dump=False):
@@ -763,9 +829,16 @@ def main():
     ap.add_argument("--show", action="store_true", help="show the browser window")
     ap.add_argument("--test-alert", action="store_true")
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(HERE / "monitor.log")])
-    cfg = load_config()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=[
+            logging.StreamHandler(),
+            RotatingFileHandler(HERE / "monitor.log", maxBytes=2_000_000, backupCount=2, encoding="utf-8"),
+        ],
+    )
+    cfg = load_config(require_addresses=not args.test_alert)
     if args.test_alert:
         send_alerts(cfg, "Test alert from your Hot Wheels monitor", ["If you got this, alerts work."],
                     respect_schedule=False)

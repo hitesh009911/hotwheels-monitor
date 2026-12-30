@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { fetchAlertsConfig, saveAlertsConfig } from '../api.js';
 
 const KEY_STORAGE = 'hw_api_key';
@@ -47,13 +48,15 @@ export default function AlertsPanel({ onClose }) {
     <div className="backdrop" onClick={onClose}>
       <form className="modal" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <span>Alert settings</span>
-          <button type="button" className="btn" onClick={onClose}>Close</button>
+          <span className="panel-title">Alert settings</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
+            <X size={16} strokeWidth={1.5} />
+          </button>
         </div>
 
         <div className="modal-body">
           {loading ? (
-            <div className="section-meta">Loading settings…</div>
+            <div className="panel-meta">Loading settings</div>
           ) : (
             <>
               <label className="toggle-row">
@@ -66,7 +69,7 @@ export default function AlertsPanel({ onClose }) {
               </label>
 
               <label className="toggle-row">
-                <span>Quiet hours schedule</span>
+                <span>Quiet hours</span>
                 <input
                   type="checkbox"
                   checked={cfg.schedule_enabled}
@@ -100,12 +103,12 @@ export default function AlertsPanel({ onClose }) {
               )}
 
               <div className="field">
-                <label htmlFor="api-key">API key (required to save if server sets API_KEY)</label>
+                <label htmlFor="api-key">API key (only needed if the server sets API_KEY)</label>
                 <input
                   id="api-key"
                   type="password"
                   className="input"
-                  placeholder="Optional for read-only viewing"
+                  placeholder="Optional on localhost"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                 />
@@ -117,7 +120,7 @@ export default function AlertsPanel({ onClose }) {
         <div className="modal-foot">
           <span className={`save-msg ${msg.kind}`}>{msg.text}</span>
           <button type="submit" className="btn btn-primary" disabled={loading || saving}>
-            {saving ? 'Saving…' : 'Save changes'}
+            {saving ? 'Saving' : 'Save changes'}
           </button>
         </div>
       </form>

@@ -4,6 +4,9 @@ __pycache__/
 .env
 .env.*
 config.yaml
+addresses.json
+snapshots.json
+store_snapshots.json
 state.json
 monitor.log
 stock_snapshot.txt

@@ -1,12 +1,8 @@
-addresses:
-  - name: "Location 1"
-    lat: 0.0000
-    lon: 0.0000
-  - name: "Location 2"
-    lat: 0.0000
-    lon: 0.0000
+# Optional fallback / Telegram alert config.
+# Saved Blinkit locations are managed right in the dashboard UI (addresses.json).
+addresses: []
 
-poll_interval_seconds: 45
+poll_interval_seconds: 60
 jitter_seconds: 10
 search_queries:
   - "hot wheels"
@@ -18,6 +14,6 @@ watch_urls: []
 
 alerts:
   telegram:
-    enabled: true
-    bot_token: "YOUR_TELEGRAM_BOT_TOKEN"
-    chat_id: "YOUR_TELEGRAM_CHAT_ID"
+    enabled: false
+    bot_token: "PASTE_BOT_TOKEN_FROM_BOTFATHER"
+    chat_id: "PASTE_CHAT_ID_FROM_USERINFOBOT"
