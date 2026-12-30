@@ -1,0 +1,15 @@
+venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+config.yaml
+state.json
+monitor.log
+stock_snapshot.txt
+links.json
+alerts_config.json
+dumps/
+frontend/node_modules/
+frontend/dist/
+*.tmp

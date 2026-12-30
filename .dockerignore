@@ -1,0 +1,14 @@
+venv
+__pycache__
+.git
+docs
+tests
+frontend
+config.yaml
+state.json
+monitor.log
+stock_snapshot.txt
+links.json
+alerts_config.json
+dumps
+*.pdf

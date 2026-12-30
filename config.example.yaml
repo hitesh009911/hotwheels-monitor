@@ -1,0 +1,23 @@
+addresses:
+  - name: "Location 1"
+    lat: 0.0000
+    lon: 0.0000
+  - name: "Location 2"
+    lat: 0.0000
+    lon: 0.0000
+
+poll_interval_seconds: 45
+jitter_seconds: 10
+search_queries:
+  - "hot wheels"
+must_contain:
+  - "hot wheels"
+  - "hotwheels"
+only_if_name_has: []
+watch_urls: []
+
+alerts:
+  telegram:
+    enabled: true
+    bot_token: "YOUR_TELEGRAM_BOT_TOKEN"
+    chat_id: "YOUR_TELEGRAM_CHAT_ID"
