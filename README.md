@@ -1,212 +1,136 @@
-# Blinkit Hot Wheels Monitor & Live Dashboard
+# Hot Wheels Monitor
 
-A self-hosted stock monitor and local web dashboard built for genuine Hot Wheels collectors in India. It watches Blinkit dark stores across your chosen delivery addresses, logs new arrivals and restocks, displays everything in a clean browser dashboard, and sends instant **Telegram notifications** when a die-cast car drops or returns to stock.
+A local-first stock tracker and React dashboard for Hot Wheels collectors in India. One command starts **everything at once** — the Blinkit browser monitor, the multi-store collector scanner, the JSON API, and the React dashboard — at **http://127.0.0.1:8080**.
 
-> **Run this on a home internet connection in India** (Mac mini, laptop, desktop PC, or Raspberry Pi). Cloud servers, VPS providers, and VPNs are generally blocked by Blinkit.  
-> For personal collector use only. Keep `poll_interval_seconds` at **45 seconds or higher** so you don't hammer Blinkit's servers or get your home IP temporarily restricted.
+> Run it on your own home internet connection in India. Blinkit and several quick-commerce sites block cloud/datacenter servers.
 
----
+## What It Tracks (11 Live Stores)
 
-## Key Features
+- **Quick Commerce (2):** Blinkit *(per saved `lat, lon` address via Playwright)*, BigBasket (`bbnow`, *default hub catalog*)
+- **Collector & Diecast (7):** Mini Bees & Wheels, Toy Collectors India, FunCorp, The Peppy Store, Snooplay, KarzandDolls, Top Toys India
+- **Retail (2):** FirstCry, Hamleys
 
-* **Multi-location tracking:** Monitor multiple Blinkit delivery coordinates simultaneously (about once a minute, 24/7).
-* **Live local web dashboard (`web_dashboard.py`):** View all monitored locations in one grid, see `LIVE` refresh status, filter available stock by location/price/status, browse direct Blinkit search links, and check the **Recently Added Hot Wheels** log.
-* **Smart restock filtering:** Reduces noise by ignoring initial startup inventory, brief cart-hold flickers, store close/reopen cycles, and sudden mass glitches.
-* **Instant Telegram alerts:** Sends formatted messages with car names, prices, and direct links, with support for quiet hours so you aren't spammed overnight.
-* **Optional watchlist URLs:** Pin specific Blinkit product pages to track alongside general Hot Wheels search results.
-
----
-
-## Configuration Checklist (`config.yaml`)
-
-All personal settings live inside `config.yaml`. Copy the template and replace every placeholder marked `# <-- CHANGE`:
-
-| Setting | Location in `config.yaml` | How to Get It |
-| :--- | :--- | :--- |
-| **Delivery location(s)** | `addresses:` → `name`, `lat`, `lon` | Open Google Maps → right-click your area/building → click the coordinates at the top to copy `lat, lon` (on mobile: long-press the pin). |
-| **Telegram Bot Token** | `alerts:` → `telegram:` → `bot_token` | Created via **@BotFather** on Telegram (see Step 3 below). |
-| **Telegram Chat ID** | `alerts:` → `telegram:` → `chat_id` | Retrieved via **@userinfobot** on Telegram (see Step 3 below). |
-| **Specific cars (optional)** | `watch_urls:` | Open the Hot Wheels listing on `blinkit.com` and copy the full URL from your address bar. |
-| **Polling interval (optional)** | `poll_interval_seconds` | Defaults to `45` seconds. Avoid setting this below `30`. |
-
-> **Security Note:** Never share, screenshot, or commit your live `config.yaml` to GitHub—it contains your delivery coordinates and private Telegram bot token.
+Features:
+- Save multiple Blinkit delivery addresses right inside the UI (`lat, lon` or full Google Maps URL).
+- Auto-refreshes **Blinkit every 60s** and **all 10 online stores every 5 min**.
+- Shows product thumbnails, prices, stock status, price-tier spread (`≤ ₹200` / `201–599` / `600+`), search, platform/status filters, sorting, and pagination (`20` per page).
+- Sends optional **Telegram photo alerts** (and supports Twilio / CallMeBot WhatsApp) with a 10-minute startup warmup and quiet hours.
 
 ---
 
-## Setup Guide
+## Prerequisites
 
-### Step 1: Clone the repository & install dependencies
+- **Python 3.10+** (`Add Python to PATH` checked on Windows)
+- **Node.js 18+** (with `npm`)
 
-#### macOS / Linux (Ubuntu or Raspberry Pi OS)
+---
+
+## Quick Start (One Command)
+
+Both launchers automatically create `config.yaml` (if missing), set up `venv`, install Python packages + Playwright Chromium, install `frontend/node_modules`, build the React UI, and start **monitor + API + dashboard together** at **http://127.0.0.1:8080**.
+
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/hitesh009911/hotwheels-monitor.git
+cd hotwheels-monitor
+.\start.ps1
+```
+
+### macOS / Linux
 ```bash
-git clone [https://github.com/Simablionet/blinkit-hw-monitor.git](https://github.com/Simablionet/blinkit-hw-monitor.git)
-cd blinkit-hw-monitor
-
-# (Linux/Ubuntu only, if python3-venv isn't installed yet)
-# sudo apt install -y python3-venv
-
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python -m playwright install chromium
-
-On Linux servers/Raspberry Pi without a desktop environment, run python -m playwright install --with-deps chromium to install headless browser system libraries as well.)
-
-Windows (PowerShell)
-Install Python 3.10+ from python.org (make sure "Add Python to PATH" is checked during installation), then run:
-
-git clone [https://github.com/Simablionet/blinkit-hw-monitor.git](https://github.com/Simablionet/blinkit-hw-monitor.git)
-cd blinkit-hw-monitor
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-python -m playwright install chromium
-
-
-Step 2: Create your config.yaml
-Copy the example config and edit it with your locations and Telegram details:
-
-
-# macOS / Linux
-cp config.example.yaml config.yaml
-nano config.yaml
-
-# Windows (PowerShell)
-copy config.example.yaml config.yaml
-notepad config.yaml
-
-
-Fill in every line marked # <-- CHANGE. Make sure to preserve YAML indentation using spaces, not tabs.
-
-Step 3: Set up Telegram alerts (free, ~5 minutes)
-Install Telegram on your phone and create an account if you don't have one.
-
-Search for @BotFather (verified blue tick) → tap Start → send /newbot.
-
-Follow the prompts to pick a display name and a username ending in bot. BotFather will return an HTTP API token (for example, 7123456789:AAH...). Paste that into bot_token inside config.yaml.
-
-Tap the t.me/... link BotFather gives you to open your new bot chat, then press Start. (Telegram requires this before your bot is allowed to message you.)
-
-Search for @userinfobot → tap Start. Copy the numeric ID shown next to Id: and paste it into chat_id inside config.yaml.
-
-Optional tip: Inside your bot's Telegram chat, tap the bot name → Notifications and assign a distinct custom alert tone so restock pings stand out.
-
-Step 4: Verify everything works
-With your virtual environment active, run a quick alert test and a single stock scan:
-
-
-# Verify Telegram delivery
-python monitor.py --test-alert
-
-# Run one scan across all configured locations
-python monitor.py --once
-
-If --test-alert delivers a message to your Telegram and --once prints Hot Wheels listings marked [IN STOCK] or [out of stock], your setup is ready.
-
-Step 5: Run the monitor & live web dashboard
-Quick start (macOS / Linux)
-
+git clone https://github.com/hitesh009911/hotwheels-monitor.git
+cd hotwheels-monitor
 chmod +x run.sh
 ./run.sh
+```
 
-Or start the two components manually in separate Terminal tabs (with venv activated):
+> On Linux servers/Raspberry Pi without a desktop environment, install Chromium system libraries once:
+> `./venv/bin/python -m playwright install --with-deps chromium`
 
-# Tab 1: Background stock monitor
-python monitor.py
+After startup, open **http://127.0.0.1:8080** in your browser. Press `Ctrl+C` in the terminal to stop everything.
 
-# Tab 2: Local web dashboard
-python web_dashboard.py
+---
 
-Once web_dashboard.py is running, open http://localhost:8080 in your browser to view:
+## Add Your Delivery Address (Blinkit)
 
-Location grid: Live counts and last-checked timestamps for every configured area.
+1. Open Google Maps and search your house or area.
+   - **Desktop:** Right-click directly on your building → click the **first line** (`12.28858, 76.64815`) to copy.
+   - **Mobile:** Press and hold on your building → copy the coordinates from the search bar.
+2. In the dashboard, click **Add address**, enter a label (e.g. `Home` or `Office`), paste `lat, lon` (or a full Google Maps URL containing `@lat,lon`), and click **Save and scan**.
 
-Available Hot Wheels Stock: Filterable table by car name, location, price, and stock status with direct Blinkit search links.
+You can save multiple addresses (`Home`, `Office`, a friend's area) — each pin scans its own Blinkit dark store.
 
-Recently Added Hot Wheels: Live log of newly discovered and restocked cars across all locations.
+---
 
-Keep it running 24/7 on Linux (systemd service)
-Replace YOURUSER with your actual Linux username (check with whoami) in all three places below:
+## Set Up Telegram Alerts (Free, ~2 Minutes)
 
-sudo tee /etc/systemd/system/blinkit-hw-monitor.service > /dev/null <<'EOF'
-[Unit]
-Description=Blinkit Hot Wheels Monitor
-After=network-online.target
-Wants=network-online.target
+1. Open **Telegram** and search for **`@BotFather`** *(verified blue checkmark)*.
+2. Tap **Start** and send `/newbot`.
+3. Choose a display name (e.g. `Hot Wheels Alert`) and a username ending in `bot` (e.g. `my_hw_alert_bot`).
+4. Copy the **HTTP API token** BotFather sends you (looks like `7123456789:AAH...`).
+5. Tap the `t.me/...` link BotFather gives you and press **Start** in your new bot's chat. *(Required — Telegram blocks bots from messaging you until you start the chat first.)*
+6. Get your **`chat_id`**:
+   - **Private alerts (just you):** search **`@userinfobot`** → tap **Start** → copy the numeric **`Id:`**.
+   - **Friends group:** create a Telegram group, add your bot + friends, send `hi`, open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser, and copy the negative `"chat":{"id":-100...}` number.
+7. Edit **`config.yaml`** *(gitignored — never commit your token)*:
+   ```yaml
+   alerts:
+     telegram:
+       enabled: true
+       bot_token: "7123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+       chat_id: "987654321"
+   ```
+8. Verify delivery in PowerShell (or `./venv/bin/python` on macOS/Linux):
+   ```powershell
+   .\venv\Scripts\python.exe -X utf8 monitor.py --test-alert
+   ```
+   *(If you get `Test alert from your Hot Wheels monitor` in Telegram, alerts are ready. `--test-alert` bypasses quiet hours and works even when `addresses: []`.)*
+9. Restart `.\start.ps1` (or `./run.sh`). Use **Alert settings** in the dashboard sidebar to toggle alerts on/off or set overnight quiet hours (e.g. `23:00` → `07:00`).
 
-[Service]
-User=YOURUSER
-WorkingDirectory=/home/YOURUSER/blinkit-hw-monitor
-ExecStart=/home/YOURUSER/blinkit-hw-monitor/venv/bin/python monitor.py
-Restart=always
-RestartSec=30
+---
 
-[Install]
-WantedBy=multi-user.target
-EOF
+## Optional Settings & Env Vars
 
-sudo systemctl daemon-reload
-sudo systemctl enable --now blinkit-hw-monitor
-systemctl status blinkit-hw-monitor
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `PORT` | `8080` | Port for the local dashboard & API |
+| `HOST` | `127.0.0.1` | Bind address (`127.0.0.1` keeps it local to your PC) |
+| `AUTO_SCAN` | `1` | Set to `0` to disable automatic background scanning |
+| `STORES_AUTO_INTERVAL` | `300` | Seconds between online store scans (`min 60`) |
+| `ALLOWED_ORIGINS` | localhost origins | Comma-separated CORS allowlist |
 
+In `config.yaml`:
+- `poll_interval_seconds` (default `60`, minimum `30`) — interval between Blinkit background scans.
+- `only_if_name_has` — optional keyword filter (e.g. `["porsche", "ferrari", "skyline"]`).
+- `watch_urls` — optional Blinkit product URLs pinned for direct tracking.
 
-(Press q to exit the status view. On Windows, leave the PowerShell window open and disable sleep mode in Settings → System → Power.)
+---
 
-Everyday Commands (Linux Service)
+## Run Tests
 
-systemctl is-active blinkit-hw-monitor                              # Check if running ("active")
-journalctl -u blinkit-hw-monitor -f                                 # Stream live logs (Ctrl+C stops viewing only)
-journalctl -u blinkit-hw-monitor -n 30 --no-pager                   # Show the last 30 log lines
-journalctl -u blinkit-hw-monitor --since today | grep ALERT         # Show alerts sent today
-journalctl -u blinkit-hw-monitor --since today -o cat | grep -E "STOCK-|store "  # View stock change decisions
-sudo systemctl restart blinkit-hw-monitor                           # Restart after editing config.yaml
-sudo systemctl stop blinkit-hw-monitor                              # Stop the monitor
+```powershell
+.\venv\Scripts\python.exe -X utf8 tests\test_backend.py
+```
 
+---
 
-ptional shell shortcuts
-Paste once to add short commands (hwlog, hwstatus, etc.) to ~/.bashrc:
+## Project Layout
 
-cat >> ~/.bashrc <<'EOF'
-alias hwlog='journalctl -u blinkit-hw-monitor -f'
-alias hwlast='journalctl -u blinkit-hw-monitor -n 30 --no-pager'
-alias hwalerts='journalctl -u blinkit-hw-monitor --since today --no-pager | grep ALERT'
-alias hwchanges='journalctl -u blinkit-hw-monitor --since today -o cat | grep -E "STOCK-|store "'
-alias hwstatus='systemctl is-active blinkit-hw-monitor'
-alias hwrestart='sudo systemctl restart blinkit-hw-monitor'
-EOF
-source ~/.bashrc
+- `web_dashboard.py` — local API server, static React host, single-worker Blinkit scan queue, and auto-scan scheduler
+- `monitor.py` — Blinkit Playwright scraper, restock noise filters, and Telegram/WhatsApp alerts (`sendPhoto` with text fallback)
+- `stores.py` — fast HTTP adapters for the 10 online/bbnow stores
+- `frontend/` — Vite + React dashboard (`dist/` is built and served directly on `:8080`)
+- `start.ps1` / `run.sh` — one-command setup and launch scripts
+- `tests/test_backend.py` — unit checks for parsers, CRUD, CORS, alerts, and store normalizers
+- `config.example.yaml` — template copied to `config.yaml` on first run
 
+---
 
+## Troubleshooting
 
-How the Stock Detection Logic Works
-Every ~45–55 seconds, monitor.py checks each configured address in parallel:
-
-Launches a headless Chromium browser pinned to that address's lat / lon.
-
-Searches Blinkit for "hot wheels" and scrolls until the full listing set loads.
-
-Filters results to keep die-cast cars and checks any extra pages listed under watch_urls.
-
-Compares current availability against local memory (state.json) and triggers a Telegram alert only when a car:
-
-Is a new arrival never seen at that address before,
-
-Comes back in stock after being unavailable (Out of stock / Coming soon) for 15+ minutes, or
-
-Reappears after being missing from the store listing for 3+ hours.
-
-Built-in noise filters
-The monitor intentionally stays quiet for:
-
-Inventory already in stock when the script first starts (initial ~10-minute learning window).
-
-Last-unit cart flickers that bounce in and out of stock within a few minutes.
-
-Dark stores closing at night and reopening the next morning (it tracks each store's typical catalog size over 24 hours).
-
-Sudden mass reappearances caused by page glitches or store resets.
-
-Every decision is written to the log (for example: STOCK-BACK after 6 min out of stock -> no alert). If 10 consecutive checks fail (such as a temporary block or connection drop), it sends a Telegram warning.
-
-
-
+- **First run takes a minute:** Downloading Chromium via Playwright and installing `frontend/node_modules` happens once.
+- **No Telegram messages after startup:** Wait past the **10-minute initial learning window** — the monitor intentionally stays quiet for inventory that was already in stock when it started.
+- **Blinkit returns `access denied`:** Slow down `poll_interval_seconds` and make sure you are not on a VPN or cloud server.
+- **Stale UI after `git pull`:** `start.ps1` / `run.sh` auto-rebuild `frontend/dist` when files in `frontend/src` change; if needed, run `npm --prefix frontend run build`.
+- **BigBasket (`bbnow`) location:** Without a BigBasket account cookie, `bbnow.bigbasket.com` reflects its default hub catalog — confirm availability at checkout after clicking through.
+- **Security:** `config.yaml`, `addresses.json`, `snapshots.json`, `store_snapshots.json`, `state.json`, `links.json`, `alerts_config.json`, and `monitor.log` are all gitignored so personal coordinates and tokens never get committed.
